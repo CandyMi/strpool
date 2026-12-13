@@ -18,9 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Header checks
-        run: make headers
-      - name: Hash fallback
-        run: make check-hash
+        run: |
+          set -e
+          for h in src/strpool.h src/strhash.h src/cchashmap.h src/rwlock.h; do
+            "$CC" -std=c11 -Wall -Wextra -Wpedantic -Wno-unused-function \
+              -fsyntax-only -x c "$h"
+            "$CXX" -std=c++17 -Wall -Wextra -Wpedantic -Wno-unused-function \
+              -fsyntax-only -x c++ "$h"
+          done
       - name: Configure
         run: >
           cmake -S . -B build
@@ -30,6 +35,8 @@ jobs:
           -DSTRPOOL_WARNINGS_AS_ERRORS=ON
       - name: Build
         run: cmake --build build --parallel
+      - name: C++ implementation compile
+        run: cmake --build build --target strpool_cpp_compile
       - name: Test
         run: ctest --test-dir build --output-on-failure
       - name: Install
@@ -66,6 +73,8 @@ jobs:
           ${{ matrix.cmake_args }}
       - name: Build
         run: cmake --build build --parallel
+      - name: C++ implementation compile
+        run: cmake --build build --target strpool_cpp_compile
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
@@ -78,9 +87,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Header checks
-        run: make headers
-      - name: Hash fallback
-        run: make check-hash
+        run: |
+          set -e
+          for h in src/strpool.h src/strhash.h src/cchashmap.h src/rwlock.h; do
+            "$CC" -std=c11 -Wall -Wextra -Wpedantic -Wno-unused-function \
+              -fsyntax-only -x c "$h"
+            "$CXX" -std=c++17 -Wall -Wextra -Wpedantic -Wno-unused-function \
+              -fsyntax-only -x c++ "$h"
+          done
       - name: Configure
         run: >
           cmake -S . -B build
@@ -90,6 +104,8 @@ jobs:
           -DSTRPOOL_WARNINGS_AS_ERRORS=ON
       - name: Build
         run: cmake --build build --parallel
+      - name: C++ implementation compile
+        run: cmake --build build --target strpool_cpp_compile
       - name: Test
         run: ctest --test-dir build --output-on-failure
       - name: Install
@@ -121,45 +137,92 @@ jobs:
           -DSTRPOOL_WARNINGS_AS_ERRORS=OFF
       - name: Build
         run: cmake --build build --config Release --parallel
+      - name: C++ implementation compile
+        run: cmake --build build --config Release --target strpool_cpp_compile
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
       - name: Install
         run: cmake --install build --config Release --prefix install
 
   sanitizers:
-    name: Linux ASan/UBSan/TSan
+    name: Linux sanitizer (${{ matrix.sanitizer }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: ["address,undefined", "thread"]
     steps:
       - uses: actions/checkout@v4
-      - name: ASan + UBSan
-        run: make asan
-      - name: TSan
-        run: make tsan
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DSTRPOOL_BUILD_TESTS=ON
+          -DSTRPOOL_BUILD_BENCHMARKS=OFF
+          -DSTRPOOL_WARNINGS_AS_ERRORS=ON
+          -DSTRPOOL_SANITIZERS=${{ matrix.sanitizer }}
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
 
   fuzz:
     name: Linux standalone fuzz
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DSTRPOOL_BUILD_TESTS=ON
+          -DSTRPOOL_BUILD_FUZZ=ON
+          -DSTRPOOL_FUZZ_RUNS=100000
+          -DSTRPOOL_BUILD_BENCHMARKS=OFF
+          -DSTRPOOL_WARNINGS_AS_ERRORS=ON
       - name: Fuzz
-        run: make fuzz FUZZ_RUNS=100000
+        run: cmake --build build --target strpool_fuzz_run
 
   fuzz-libfuzzer:
     name: Linux libFuzzer
     runs-on: ubuntu-latest
+    env:
+      CC: clang
+      CXX: clang++
     steps:
       - uses: actions/checkout@v4
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DSTRPOOL_BUILD_TESTS=ON
+          -DSTRPOOL_BUILD_LIBFUZZER=ON
+          -DSTRPOOL_FUZZ_RUNS=20000
+          -DSTRPOOL_BUILD_BENCHMARKS=OFF
+          -DSTRPOOL_WARNINGS_AS_ERRORS=ON
       - name: Fuzz
-        run: make fuzz-libfuzzer FUZZ_CC=clang FUZZ_RUNS=20000
+        run: cmake --build build --target strpool_fuzz_libfuzzer_run
 
   bench:
     name: Linux benchmark smoke
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DSTRPOOL_BUILD_TESTS=ON
+          -DSTRPOOL_BUILD_BENCHMARKS=ON
+          -DSTRPOOL_WARNINGS_AS_ERRORS=ON
+          -DSTRPOOL_BENCH_KEYS=10000
+          -DSTRPOOL_BENCH_ITERS=100000
+          -DSTRPOOL_BENCH_RWLOCK_THREADS=8
+          -DSTRPOOL_BENCH_RWLOCK_ITERS=20000
+          -DSTRPOOL_BENCH_PADDING_THREADS=4
       - name: Benchmark
-        run: make bench BENCH_KEYS=10000 BENCH_ITERS=100000 BENCH_THREADS=4
+        run: cmake --build build --target strpool_bench_matrix
       - name: Lock contention
-        run: make bench-rwlock BENCH_RWLOCK_THREADS=8 BENCH_RWLOCK_ITERS=20000
+        run: cmake --build build --target strpool_bench_rwlock_run
       - name: Shard padding
-        run: make bench-padding BENCH_KEYS=10000 BENCH_ITERS=100000 BENCH_PADDING_THREADS=4
+        run: cmake --build build --target strpool_bench_padding

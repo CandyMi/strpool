@@ -9,11 +9,17 @@ option(STRPOOL_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(STRPOOL_INSTALL "Generate install rules" ON)
 option(STRPOOL_FUZZ_SANITIZE "Build the standalone fuzzer with ASan/UBSan" ON)
 option(STRPOOL_SHARD_PADDING "Pad shard strides to cache lines" ON)
+option(STRPOOL_BUILD_LIBFUZZER "Build libFuzzer target (Clang only)" OFF)
 
 set(STRPOOL_SHARD_COUNT "16" CACHE STRING
     "Number of string pool shards (power of two)")
 set(STRPOOL_CACHELINE_SIZE "64" CACHE STRING
     "Cache line size used for shard padding")
+set(STRPOOL_SANITIZERS "" CACHE STRING
+    "Sanitizer list for GCC/Clang, e.g. address,undefined or thread")
+set(STRPOOL_FUZZ_RUNS "100000" CACHE STRING "Fuzz iterations")
+set(STRPOOL_FUZZ_MAX_LEN "4096" CACHE STRING
+    "libFuzzer maximum input length")
 
 if(WIN32)
   # The full test/benchmark/fuzz suite uses POSIX threads and clock_gettime.
@@ -21,6 +27,8 @@ if(WIN32)
       "Build benchmarks (POSIX only)" FORCE)
   set(STRPOOL_BUILD_FUZZ OFF CACHE BOOL
       "Build standalone fuzz driver (POSIX only)" FORCE)
+  set(STRPOOL_BUILD_LIBFUZZER OFF CACHE BOOL
+      "Build libFuzzer target (Clang only)" FORCE)
 endif()
 
 if(NOT STRPOOL_SHARD_COUNT MATCHES "^[1-9][0-9]*$")
@@ -50,6 +58,15 @@ if(STRPOOL_SHARD_PADDING)
   set(_strpool_shard_padding 1)
 else()
   set(_strpool_shard_padding 0)
+endif()
+
+if(STRPOOL_SANITIZERS)
+  if(MSVC)
+    message(FATAL_ERROR "STRPOOL_SANITIZERS is not supported with MSVC")
+  endif()
+  add_compile_options(
+    -fsanitize=${STRPOOL_SANITIZERS} -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=${STRPOOL_SANITIZERS})
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -97,6 +114,23 @@ if(STRPOOL_BUILD_TESTS)
   enable_language(CXX)
   enable_testing()
 
+  # Compile the implementation through a generated C++ TU. This keeps the
+  # normal CMake sysroot/flags while checking that strpool.c is C++-clean.
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/strpool_cpp_check.cpp"
+       "#include \"${CMAKE_CURRENT_SOURCE_DIR}/src/strpool.c\"\n")
+  add_library(strpool_cpp_compile OBJECT
+    "${CMAKE_CURRENT_BINARY_DIR}/strpool_cpp_check.cpp")
+  target_include_directories(strpool_cpp_compile PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_definitions(strpool_cpp_compile PRIVATE
+    STRPOOL_SHARD_COUNT=${STRPOOL_SHARD_COUNT}
+    STRPOOL_SHARD_PADDING=${_strpool_shard_padding}
+    STRPOOL_CACHELINE_SIZE=${STRPOOL_CACHELINE_SIZE})
+  if(WIN32 AND NOT BUILD_SHARED_LIBS)
+    target_compile_definitions(strpool_cpp_compile PRIVATE STRPOOL_STATIC)
+  endif()
+  strpool_enable_warnings(strpool_cpp_compile)
+
   add_executable(strpool_test_smoke tests/test_smoke.c)
   target_link_libraries(strpool_test_smoke PRIVATE strpool)
   strpool_enable_warnings(strpool_test_smoke)
@@ -113,6 +147,24 @@ if(STRPOOL_BUILD_TESTS)
   target_link_libraries(strpool_test_cpp PRIVATE strpool)
   strpool_enable_warnings(strpool_test_cpp)
   add_test(NAME strpool.cpp COMMAND $<TARGET_FILE:strpool_test_cpp>)
+
+  add_executable(strpool_hash_digest tests/hash_digest.c)
+  target_include_directories(strpool_hash_digest PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  strpool_enable_warnings(strpool_hash_digest)
+
+  add_executable(strpool_hash_digest_no128 tests/hash_digest.c)
+  target_include_directories(strpool_hash_digest_no128 PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_definitions(strpool_hash_digest_no128 PRIVATE
+    STRHASH_NO_INT128=1)
+  strpool_enable_warnings(strpool_hash_digest_no128)
+
+  add_test(NAME strpool.hash_fallback
+    COMMAND ${CMAKE_COMMAND}
+      -DDIGEST_DEFAULT=$<TARGET_FILE:strpool_hash_digest>
+      -DDIGEST_FALLBACK=$<TARGET_FILE:strpool_hash_digest_no128>
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunHashFallback.cmake)
 
   if(NOT WIN32)
     find_package(Threads REQUIRED)
@@ -256,8 +308,33 @@ if(STRPOOL_BUILD_TESTS)
       endif()
       strpool_enable_warnings(strpool_fuzz)
       add_custom_target(strpool_fuzz_run
-        COMMAND $<TARGET_FILE:strpool_fuzz> 100000
+        COMMAND $<TARGET_FILE:strpool_fuzz> ${STRPOOL_FUZZ_RUNS}
         DEPENDS strpool_fuzz
+        USES_TERMINAL)
+    endif()
+
+    if(STRPOOL_BUILD_LIBFUZZER)
+      if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "STRPOOL_BUILD_LIBFUZZER requires Clang")
+      endif()
+      add_executable(strpool_fuzz_libfuzzer
+        tests/fuzz_strpool.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/strpool.c)
+      target_include_directories(strpool_fuzz_libfuzzer PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+      target_compile_definitions(strpool_fuzz_libfuzzer PRIVATE
+        STRPOOL_SHARD_COUNT=${STRPOOL_SHARD_COUNT}
+        STRPOOL_SHARD_PADDING=${_strpool_shard_padding}
+        STRPOOL_CACHELINE_SIZE=${STRPOOL_CACHELINE_SIZE})
+      target_compile_options(strpool_fuzz_libfuzzer PRIVATE
+        -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+      target_link_options(strpool_fuzz_libfuzzer PRIVATE
+        -fsanitize=fuzzer,address,undefined)
+      strpool_enable_warnings(strpool_fuzz_libfuzzer)
+      add_custom_target(strpool_fuzz_libfuzzer_run
+        COMMAND $<TARGET_FILE:strpool_fuzz_libfuzzer>
+          -runs=${STRPOOL_FUZZ_RUNS} -max_len=${STRPOOL_FUZZ_MAX_LEN}
+        DEPENDS strpool_fuzz_libfuzzer
         USES_TERMINAL)
     endif()
   else()
