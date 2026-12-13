@@ -49,12 +49,12 @@ extern "C" {
 
 /** @brief Rotate a 64-bit value left by @p r bits, @p r in [0, 63]. */
 STRHASH_INLINE uint64_t strhash_priv_rotl64(uint64_t x, unsigned r) {
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__clang__)
     return __builtin_rotateleft64(x, r);
 #elif defined(_MSC_VER)
     return _rotl64(x, r);
 #else
-    return (x << r) | (x >> ((64u - r) & 63u));
+    return (x << (r & 63u)) | (x >> ((64u - r) & 63u));
 #endif
 }
 
