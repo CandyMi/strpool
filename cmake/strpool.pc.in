@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+exec_prefix=${prefix}
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: strpool
+Description: Thread-safe string interning pool for C/C++
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lstrpool
+Cflags: -I${includedir}

@@ -1,34 +1,44 @@
-# Prerequisites
-*.d
+# ── 构建输出 ────────────────────────────────────────────────────────────
+build/
+build-asan/
+build-tsan/
+build-cmake/
+out/
+cmake-build-*/
+install/
+CMakeFiles/
+CMakeUserPresets.json
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+compile_commands.json
+*.ninja
+.ninja_deps
+.ninja_log
 
-# Object files
+# ── 预处理 / 目标文件 / 链接产物 ────────────────────────────────────────
+*.d
 *.o
 *.ko
 *.obj
 *.elf
-
-# Linker output
 *.ilk
 *.map
 *.exp
-
-# Precompiled Headers
 *.gch
 *.pch
 
-# Libraries
+# ── 静态库 / 动态库 ─────────────────────────────────────────────────────
 *.lib
 *.a
 *.la
 *.lo
-
-# Shared objects (inc. Windows DLLs)
 *.dll
 *.so
 *.so.*
 *.dylib
 
-# Executables
+# ── 可执行文件 ──────────────────────────────────────────────────────────
 *.exe
 *.out
 *.app
@@ -36,20 +46,41 @@
 *.x86_64
 *.hex
 
-# Debug files
+# ── 调试 / 性能分析 ─────────────────────────────────────────────────────
 *.dSYM/
 *.su
 *.idb
 *.pdb
-
-# Kernel Module Compile Results
-*.mod*
-*.cmd
-.tmp_versions/
-modules.order
-Module.symvers
-Mkfile.old
-dkms.conf
-
-# debug information files
 *.dwo
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
+vgcore.*
+*.stackdump
+
+# ── 测试 / 覆盖率输出 ───────────────────────────────────────────────────
+Testing/
+coverage/
+lcov.info
+
+# ── 模糊测试产物 ───────────────────────────────────────────────────────
+crash-*
+leak-*
+oom-*
+timeout-*
+slow-unit-*
+
+# ── 编辑器 / 操作系统 ───────────────────────────────────────────────────
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+.clangd/
+.cache/

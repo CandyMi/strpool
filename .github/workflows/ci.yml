@@ -1,0 +1,165 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    name: Linux (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    env:
+      CC: ${{ matrix.compiler }}
+      CXX: ${{ matrix.compiler == 'gcc' && 'g++' || 'clang++' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Header checks
+        run: make headers
+      - name: Hash fallback
+        run: make check-hash
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DSTRPOOL_BUILD_TESTS=ON
+          -DSTRPOOL_BUILD_BENCHMARKS=ON
+          -DSTRPOOL_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Install
+        run: cmake --install build --prefix install
+      - name: pkg-config
+        run: PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig" pkg-config --cflags --libs strpool
+      - name: Installed consumer
+        run: |
+          export PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig"
+          cc $(pkg-config --cflags strpool) tests/test_smoke.c \
+             $(pkg-config --libs strpool) -o installed-smoke
+          ./installed-smoke
+
+  linux-variants:
+    name: Linux variant (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: unpadded
+            cmake_args: -DSTRPOOL_SHARD_PADDING=OFF
+          - name: shards32
+            cmake_args: -DSTRPOOL_SHARD_COUNT=32
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DSTRPOOL_BUILD_TESTS=ON
+          -DSTRPOOL_BUILD_BENCHMARKS=OFF
+          -DSTRPOOL_WARNINGS_AS_ERRORS=ON
+          ${{ matrix.cmake_args }}
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  macos:
+    name: macOS (clang)
+    runs-on: macos-latest
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - name: Header checks
+        run: make headers
+      - name: Hash fallback
+        run: make check-hash
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DSTRPOOL_BUILD_TESTS=ON
+          -DSTRPOOL_BUILD_BENCHMARKS=ON
+          -DSTRPOOL_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Install
+        run: cmake --install build --prefix install
+      - name: pkg-config
+        run: PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig" pkg-config --cflags --libs strpool
+      - name: Installed consumer
+        run: |
+          export PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig"
+          cc $(pkg-config --cflags strpool) tests/test_smoke.c \
+             $(pkg-config --libs strpool) -o installed-smoke
+          ./installed-smoke
+
+  windows:
+    name: Windows MSVC (${{ matrix.shared == 'ON' && 'shared' || 'static' }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shared: ["OFF", "ON"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DBUILD_SHARED_LIBS=${{ matrix.shared }}
+          -DSTRPOOL_BUILD_TESTS=ON
+          -DSTRPOOL_BUILD_BENCHMARKS=OFF
+          -DSTRPOOL_WARNINGS_AS_ERRORS=OFF
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Install
+        run: cmake --install build --config Release --prefix install
+
+  sanitizers:
+    name: Linux ASan/UBSan/TSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ASan + UBSan
+        run: make asan
+      - name: TSan
+        run: make tsan
+
+  fuzz:
+    name: Linux standalone fuzz
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fuzz
+        run: make fuzz FUZZ_RUNS=100000
+
+  fuzz-libfuzzer:
+    name: Linux libFuzzer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fuzz
+        run: make fuzz-libfuzzer FUZZ_CC=clang FUZZ_RUNS=20000
+
+  bench:
+    name: Linux benchmark smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Benchmark
+        run: make bench BENCH_KEYS=10000 BENCH_ITERS=100000 BENCH_THREADS=4
+      - name: Lock contention
+        run: make bench-rwlock BENCH_RWLOCK_THREADS=8 BENCH_RWLOCK_ITERS=20000
+      - name: Shard padding
+        run: make bench-padding BENCH_KEYS=10000 BENCH_ITERS=100000 BENCH_PADDING_THREADS=4

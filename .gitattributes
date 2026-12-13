@@ -1,0 +1,26 @@
+# 仓库内统一使用 LF，检出时按平台自动转换；文本文件禁止混入 CRLF。
+* text=auto eol=lf
+
+# 源码与文档
+*.h         text eol=lf linguist-language=C
+*.c         text eol=lf linguist-language=C
+*.md        text eol=lf
+*.txt       text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+LICENSE     text eol=lf
+.gitignore  text eol=lf
+
+# Windows 脚本保留 CRLF
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+
+# 二进制文件不做行尾转换与文本 diff
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.zip  binary
+*.gz   binary
