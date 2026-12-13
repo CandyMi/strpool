@@ -326,60 +326,55 @@ static const char *strpool_find_locked(strpool_shard_t *shard,
     return node ? strpool_entry_from_node(node)->str : NULL;
 }
 
+/*
+ * Read-lock fast path shared by strpool_lookup() and strpool_intern().
+ * Assumes pool/s are valid and @p hash was computed with pool->seed.  When
+ * @p shard_out is non-NULL it receives the shard for a later write path.
+ */
+static const char *strpool_lookup_ex(strpool_t *pool, const char *s, size_t len,
+                                     uint64_t hash,
+                                     strpool_shard_t **shard_out) {
+    strpool_shard_t *shard = strpool_shard_at(
+        pool, (size_t)(hash >> 32) & pool->shard_mask);
+
+    strpool_entry_t probe;
+    strpool_probe_init(&probe, s, len);
+
+    rwlock_rdlock(&shard->lock);
+    const char *result = strpool_find_locked(shard, &probe);
+    rwlock_rdunlock(&shard->lock);
+
+    if (shard_out)
+        *shard_out = shard;
+    return result;
+}
+
 const char *strpool_lookup(strpool_t *pool, const char *s, size_t len) {
     if (!pool || !s)
         return NULL;
 
     uint64_t hash = strhash_hash(s, len, pool->seed);
-    strpool_shard_t *shard = strpool_shard_at(
-        pool, (size_t)(hash >> 32) & pool->shard_mask);
-
-    strpool_entry_t probe;
-    strpool_probe_init(&probe, s, len);
-
-    rwlock_rdlock(&shard->lock);
-    const char *result = strpool_find_locked(shard, &probe);
-    rwlock_rdunlock(&shard->lock);
-    return result;
+    return strpool_lookup_ex(pool, s, len, hash, NULL);
 }
 
-const char *strpool_intern(strpool_t *pool, const char *s, size_t len) {
-    if (!pool || !s)
-        return NULL;
-
-    uint64_t hash = strhash_hash(s, len, pool->seed);
-    strpool_shard_t *shard = strpool_shard_at(
-        pool, (size_t)(hash >> 32) & pool->shard_mask);
-
-    strpool_entry_t probe;
-    strpool_probe_init(&probe, s, len);
-
-    /* Fast path: most interns find an existing string. */
-    rwlock_rdlock(&shard->lock);
-    const char *result = strpool_find_locked(shard, &probe);
-    rwlock_rdunlock(&shard->lock);
-    if (result)
-        return result;
-
-    /* Slow path: insert under the write lock, re-checking first. */
-    rwlock_wrlock(&shard->lock);
-    result = strpool_find_locked(shard, &probe);
-    if (result) {
-        rwlock_wrunlock(&shard->lock);
-        return result;
-    }
-
-    if (len > SIZE_MAX - sizeof(strpool_entry_t) - 1) {
-        rwlock_wrunlock(&shard->lock);
-        return NULL;
-    }
+/*
+ * Write-locked insertion path.  The caller must hold @p shard's write lock
+ * and have already validated @p len for allocation overflow.  Returning NULL
+ * here leaves unlock responsibility with the caller, so all failure paths
+ * share the same wrunlock.
+ */
+static const char *strpool_intern_locked(strpool_t *pool,
+                                         strpool_shard_t *shard,
+                                         const char *s, size_t len,
+                                         const strpool_entry_t *probe) {
+    const char *existing = strpool_find_locked(shard, probe);
+    if (existing)
+        return existing;
 
     strpool_entry_t *entry = (strpool_entry_t *)strpool_shard_alloc(
         pool, shard, sizeof(*entry) + len + 1);
-    if (!entry) {
-        rwlock_wrunlock(&shard->lock);
+    if (!entry)
         return NULL;
-    }
 
     char *copy = (char *)(entry + 1);
     if (len)
@@ -391,13 +386,33 @@ const char *strpool_intern(strpool_t *pool, const char *s, size_t len) {
     entry->node.hash = 0;
 
     cchashmap_node_t *old = NULL;
-    if (cchashmap_set(&shard->map, &entry->node, &old)) {
-        result = copy;
-    } else if (old) {
-        result = strpool_entry_from_node(old)->str;
-    } else {
-        result = NULL;
-    }
+    if (cchashmap_set(&shard->map, &entry->node, &old))
+        return copy;
+    if (old)
+        return strpool_entry_from_node(old)->str;
+    return NULL;
+}
+
+const char *strpool_intern(strpool_t *pool, const char *s, size_t len) {
+    if (!pool || !s)
+        return NULL;
+    if (len > SIZE_MAX - sizeof(strpool_entry_t) - 1)
+        return NULL;
+
+    uint64_t hash = strhash_hash(s, len, pool->seed);
+    strpool_shard_t *shard = NULL;
+
+    /* Fast path: most interns find an existing string. */
+    const char *result = strpool_lookup_ex(pool, s, len, hash, &shard);
+    if (result)
+        return result;
+
+    strpool_entry_t probe;
+    strpool_probe_init(&probe, s, len);
+
+    /* Slow path: insert under the write lock, re-checking first. */
+    rwlock_wrlock(&shard->lock);
+    result = strpool_intern_locked(pool, shard, s, len, &probe);
     rwlock_wrunlock(&shard->lock);
     return result;
 }
