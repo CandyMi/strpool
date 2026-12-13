@@ -154,13 +154,14 @@ static strpool_entry_t *strpool_entry_from_node(const cchashmap_node_t *node) {
     return CCHASHMAP_CONTAINER(node, strpool_entry_t, node);
 }
 
-static uint64_t strpool_entry_hash(const cchashmap_node_t *node, size_t seed) {
+static uint64_t strpool_entry_hash(const cchashmap_node_t *node,
+                                   size_t seed) CCHASHMAP_NOEXCEPT {
     const strpool_entry_t *entry = strpool_entry_from_node(node);
     return strhash_hash(entry->str, entry->len, (uint64_t)seed);
 }
 
 static bool strpool_entry_equal(const cchashmap_node_t *a,
-                                const cchashmap_node_t *b) {
+                                const cchashmap_node_t *b) CCHASHMAP_NOEXCEPT {
     const strpool_entry_t *ea = strpool_entry_from_node(a);
     const strpool_entry_t *eb = strpool_entry_from_node(b);
 
