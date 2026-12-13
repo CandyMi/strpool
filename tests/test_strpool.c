@@ -208,6 +208,10 @@ static void test_invalid_arguments(void) {
     CHECK(strpool_lookup(pool, NULL, 1) == NULL);
     CHECK(strpool_intern(pool, NULL, 0) == NULL);
     CHECK(strpool_intern(pool, NULL, 1) == NULL);
+
+    /* Must fail before hashing/reading an impossible buffer length. */
+    CHECK(strpool_intern(pool, "x", SIZE_MAX) == NULL);
+
     strpool_destroy(pool);
 
     strpool_destroy(NULL); /* no-op */
