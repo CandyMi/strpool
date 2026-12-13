@@ -96,15 +96,15 @@ docs(repo): document commit and branch conventions
 
 - [ ] CMake 配置、构建与 CTest 通过（推荐，跨平台）：
   ```sh
-  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTRPOOL_BUILD_TESTS=ON
   cmake --build build --parallel
   ctest --test-dir build --output-on-failure
   ```
-- [ ] 或 `make check` 通过（头文件、分片 1/16/32、smoke、cchashmap、rwlock 双后端、C++）。
-- [ ] 并发或内存管理改动额外运行 `make asan` 与 `make tsan`。
-- [ ] 输入解析、边界或失败路径改动运行 `make fuzz`。
-- [ ] 热路径或锁实现改动运行 `make bench-matrix` / `make bench-rwlock`，并在 PR 中记录前后数据。
-- [ ] 分片布局或 padding 改动运行 `make bench-padding`，并在 PR 中记录 padded/unpadded 数据。
+- [ ] C++ 实现编译目标通过：`cmake --build build --target strpool_cpp_compile`。
+- [ ] 并发或内存管理改动使用 `-DSTRPOOL_SANITIZERS=address,undefined` / `thread` 配置并运行 CTest。
+- [ ] 输入解析、边界或失败路径改动配置 `-DSTRPOOL_BUILD_FUZZ=ON` 并构建 `strpool_fuzz_run`。
+- [ ] 热路径或锁实现改动构建 `strpool_bench_matrix` / `strpool_bench_rwlock_run`，并在 PR 中记录前后数据。
+- [ ] 分片布局或 padding 改动构建 `strpool_bench_padding`，并在 PR 中记录 padded/unpadded 数据。
 - [ ] Windows 相关改动说明是否通过 MSVC 静态/共享 CI（Windows 只运行可移植测试）。
 - [ ] 安装后可用 `pkg-config --cflags --libs strpool` 找到库与头文件。
 - [ ] 公共 API 的行为、内存所有权与线程安全假设已写入 Doxygen 注释。

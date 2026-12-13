@@ -22,8 +22,7 @@ Thread-safe string interning pool for C/C++, with a stable C ABI.
 | `src/rwlock.h` | Portable read/write lock |
 | `src/cchashmap.h` | Intrusive chained hash map |
 | `tests/` | Unit, boundary, concurrency, fuzz and benchmark cases |
-| `CMakeLists.txt` | Cross-platform build, tests and install/export |
-| `Makefile` | POSIX development shortcuts |
+| `CMakeLists.txt` | Cross-platform build, tests, install/export and CI targets |
 | `.github/workflows/ci.yml` | Linux/macOS/Windows CI |
 
 ## Usage
@@ -73,10 +72,17 @@ cmake --install build --config Release --prefix install
 | `STRPOOL_BUILD_TESTS` | `ON` | Build tests (POSIX full suite; portable subset on Windows) |
 | `STRPOOL_BUILD_BENCHMARKS` | `ON` | Build benchmarks (POSIX only) |
 | `STRPOOL_BUILD_FUZZ` | `OFF` | Build the standalone fuzz driver (POSIX only) |
+| `STRPOOL_FUZZ_RUNS` | `100000` | Fuzz iterations for standalone/libFuzzer runs |
+| `STRPOOL_BUILD_LIBFUZZER` | `OFF` | Build the libFuzzer target (Clang only) |
+| `STRPOOL_SANITIZERS` | empty | GCC/Clang sanitizer list, e.g. `address,undefined` or `thread` |
 | `STRPOOL_FUZZ_SANITIZE` | `ON` | Build the standalone fuzzer with ASan/UBSan |
 | `STRPOOL_WARNINGS_AS_ERRORS` | `OFF` | Treat compiler warnings as errors |
 | `STRPOOL_INSTALL` | `ON` | Generate install and `find_package` export rules |
 | `BUILD_SHARED_LIBS` | `OFF` | Build a shared library instead of a static one |
+
+Benchmark cache variables: `STRPOOL_BENCH_KEYS`, `STRPOOL_BENCH_ITERS`,
+`STRPOOL_BENCH_RWLOCK_THREADS`, `STRPOOL_BENCH_RWLOCK_ITERS`,
+`STRPOOL_BENCH_PADDING_THREADS`.
 
 On Windows, static builds define `STRPOOL_STATIC` automatically through the
 CMake target. If you build without CMake, define it yourself when linking the
@@ -101,33 +107,46 @@ relocatable.
 cc -std=c11 -O2 -Isrc -c src/strpool.c
 cc -std=c11 -O2 -Isrc -DSTRPOOL_SHARD_COUNT=32 -c src/strpool.c
 cc -std=c11 -O2 -Isrc -DSTRPOOL_SHARD_PADDING=0 -c src/strpool.c
+c++ -std=c++17 -x c++ -O2 -Isrc -c src/strpool.c
 ```
 
 ## Test and benchmark
 
-With CMake/CTest:
-
 ```sh
+# configure once; tests, benchmarks and fuzz targets are enabled by default
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+
+# unit, boundary, concurrency, C++ and strhash fallback tests
 ctest --test-dir build --output-on-failure
+
+# compile the implementation as C++17
+cmake --build build --target strpool_cpp_compile
+
+# benchmarks
 cmake --build build --target strpool_bench_matrix
 cmake --build build --target strpool_bench_rwlock_run
 cmake --build build --target strpool_bench_padding
-cmake --build build --target strpool_fuzz_run   # -DSTRPOOL_BUILD_FUZZ=ON
+
+# standalone fuzz: configure with -DSTRPOOL_BUILD_FUZZ=ON
+cmake --build build --target strpool_fuzz_run
+
+# libFuzzer: configure with Clang and -DSTRPOOL_BUILD_LIBFUZZER=ON
+cmake --build build --target strpool_fuzz_libfuzzer_run
 ```
 
-With the Makefile (POSIX):
+Sanitizer runs use the same source tree:
 
 ```sh
-make check          # headers, shards 1/16/32, hash fallback, cchashmap, rwlock, C++
-make check-hash     # int128 vs portable strhash digest equality
-make asan           # same tests under ASan/UBSan
-make tsan           # same tests under ThreadSanitizer
-make fuzz           # standalone deterministic fuzz, 100000 iterations
-make fuzz-libfuzzer # requires a clang with the libFuzzer runtime
-make bench          # 100000 keys, 2000000 operations, 4 threads
-make bench-matrix   # 1/2/4/8-thread sweep
-make bench-rwlock   # lock contention counters (POSIX)
-make bench-padding  # padded vs unpadded shard layout
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
+  -DSTRPOOL_BUILD_TESTS=ON -DSTRPOOL_SANITIZERS=address,undefined
+cmake --build build-asan --parallel
+ctest --test-dir build-asan --output-on-failure
+
+cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=Debug \
+  -DSTRPOOL_BUILD_TESTS=ON -DSTRPOOL_SANITIZERS=thread
+cmake --build build-tsan --parallel
+ctest --test-dir build-tsan --output-on-failure
 ```
 
 ## Performance
@@ -138,7 +157,7 @@ the workload is allocation-heavy and the machine is a 2-core / 4-thread CPU.
 - Machine: Intel Core i7-5557U (2C/4T, 3.10 GHz), macOS x86_64
 - Compiler: Apple clang 14.0.0, `-O2`
 - Configuration: 16 shards, 20,000 keys, 1,000,000 operations
-- Command: `make bench-matrix BENCH_KEYS=20000 BENCH_ITERS=1000000`
+- Command: configure with `-DSTRPOOL_BENCH_KEYS=20000 -DSTRPOOL_BENCH_ITERS=1000000` and build `strpool_bench_matrix`.
 
 Single-thread operations:
 
@@ -173,8 +192,9 @@ current 88-byte `strpool_shard_t`, this changes the 16-shard array from 1,408
 bytes (unpadded, stride 88) to 2,048 bytes (padded, stride 128), at the cost of
 640 bytes per pool.
 
-Five alternating runs of `make bench-padding BENCH_KEYS=20000
-BENCH_ITERS=1000000` on the same 2C/4T machine gave these averages:
+Five alternating runs of the padded/unpadded benchmark (configure with
+`-DSTRPOOL_BENCH_KEYS=20000 -DSTRPOOL_BENCH_ITERS=1000000` and build
+`strpool_bench_padding`) on the same 2C/4T machine gave these averages:
 
 | Threads | Layout | `lookup` hit (Mops/s) | `intern` unique (Mops/s) |
 | ---: | --- | ---: | ---: |
@@ -198,22 +218,24 @@ measurements.
 Counters are aggregated per worker thread, so the benchmark itself does not
 serialize on statistics.
 
-Example data from one local run (`make bench-rwlock`, 50,000 iterations per
-thread, same 2C/4T machine as above):
+Example data from one local run (`strpool_bench_rwlock_run`, 50,000
+iterations per thread, same 2C/4T machine as above). This microbenchmark uses
+one standalone `rwlock_t`; shard padding affects the strpool workload in the
+preceding section, not this single-lock measurement.
 
 | Threads | Scenario | Mops/s | gate_spins/op | reader_waits/op | read_backoffs/op |
 | ---: | --- | ---: | ---: | ---: | ---: |
-| 1 | writer-only | 34.46 | 0.000 | 0.000 | 0.000 |
-| 2 | writer-only | 24.24 | 0.038 | 0.000 | 0.000 |
-| 4 | writer-only | 4.89 | 0.706 | 0.000 | 0.000 |
-| 8 | writer-only | 4.99 | 0.596 | 0.000 | 0.000 |
-| 1 | reader-only | 60.75 | 0.000 | 0.000 | 0.000 |
-| 2 | reader-only | 33.01 | 0.000 | 0.000 | 0.000 |
-| 4 | reader-only | 28.41 | 0.000 | 0.000 | 0.000 |
-| 8 | reader-only | 34.99 | 0.000 | 0.000 | 0.000 |
-| 2 | mixed (1W + 1R) | 12.96 | 0.000 | 0.199 | 0.940 |
-| 4 | mixed (1W + 3R) | 9.41 | 0.000 | 0.093 | 1.308 |
-| 8 | mixed (1W + 7R) | 0.15 | 0.000 | 0.106 | 183.629 |
+| 1 | writer-only | 33.72 | 0.000 | 0.000 | 0.000 |
+| 2 | writer-only | 16.59 | 0.121 | 0.000 | 0.000 |
+| 4 | writer-only | 5.68 | 0.637 | 0.000 | 0.000 |
+| 8 | writer-only | 4.66 | 0.764 | 0.000 | 0.000 |
+| 1 | reader-only | 72.67 | 0.000 | 0.000 | 0.000 |
+| 2 | reader-only | 31.62 | 0.000 | 0.000 | 0.000 |
+| 4 | reader-only | 36.00 | 0.000 | 0.000 | 0.000 |
+| 8 | reader-only | 28.73 | 0.000 | 0.000 | 0.000 |
+| 2 | mixed (1W + 1R) | 25.95 | 0.000 | 0.294 | 1.498 |
+| 4 | mixed (1W + 3R) | 1.96 | 0.000 | 0.169 | 18.786 |
+| 8 | mixed (1W + 7R) | 0.14 | 0.000 | 0.095 | 187.326 |
 
 Observations:
 

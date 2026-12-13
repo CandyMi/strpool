@@ -14,7 +14,7 @@ strpool 是一个线程安全字符串驻留池，实现复用仓库内 `src/` �
 | `src/cchashmap.h` | 侵入式链式哈希表，桶数组内联 | C99（`<stdbool.h>`）/ C++ | 完整；支持 per-map allocator |
 | `src/rwlock.h` | 跨平台读写锁 | POSIX：C11 原子或 GCC/Clang `__sync_*`；Windows：SRWLOCK | 完整；POSIX 为两字布局 |
 
-仓库级文件：`.gitignore`、`.gitattributes`（LF 归一化）、`CONTRIBUTING.md`、`LICENSE`、`README.md`、`CMakeLists.txt`、`cmake/`、`Makefile`、`tests/`、`.github/workflows/ci.yml`。`src/strhash.h`、`src/rwlock.h`、`src/cchashmap.h` 彼此独立；`src/strpool.c` 是它们唯一的集成点。
+仓库级文件：`.gitignore`、`.gitattributes`（LF 归一化）、`CONTRIBUTING.md`、`LICENSE`、`README.md`、`CMakeLists.txt`、`cmake/`、`tests/`、`.github/workflows/ci.yml`。`src/strhash.h`、`src/rwlock.h`、`src/cchashmap.h` 彼此独立；`src/strpool.c` 是它们唯一的集成点。
 
 ## 硬性约束
 
@@ -42,31 +42,50 @@ strpool 是一个线程安全字符串驻留池，实现复用仓库内 `src/` �
 
 ## 构建与验证
 
-优先使用 CMake（跨平台），POSIX 开发可用 Makefile：
+使用 CMake + CTest：
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTRPOOL_BUILD_TESTS=ON
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 cmake --install build --prefix install
+
+cmake --build build --target strpool_cpp_compile
+cmake --build build --target strpool_bench_matrix
+cmake --build build --target strpool_bench_rwlock_run
+cmake --build build --target strpool_bench_padding
 ```
+
+Sanitizer 配置：
 
 ```sh
-make check           # 头文件 C/C++ 检查 + 分片 1/16/32（含分布/桶深度）+ strhash int128/fallback + smoke + cchashmap + rwlock 双后端 + C++
-make check-hash      # 单独验证 int128 与 fallback 摘要一致
-make asan            # 同上，ASan + UBSan，输出到 build-asan/
-make tsan            # 同上，ThreadSanitizer，输出到 build-tsan/
-make fuzz            # standalone 确定性 fuzz，默认 100000 轮
-make fuzz-libfuzzer  # 需要带 libFuzzer 运行时的 clang
-make bench           # 默认 100000 键、2000000 次、4 线程
-make bench-matrix    # 1/2/4/8 线程扫描
-make bench-rwlock    # rwlock 竞争统计（POSIX）
-make bench-padding   # padded/unpadded 分片布局对比
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
+  -DSTRPOOL_BUILD_TESTS=ON -DSTRPOOL_SANITIZERS=address,undefined
+cmake --build build-asan --parallel
+ctest --test-dir build-asan --output-on-failure
+
+cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=Debug \
+  -DSTRPOOL_BUILD_TESTS=ON -DSTRPOOL_SANITIZERS=thread
+cmake --build build-tsan --parallel
+ctest --test-dir build-tsan --output-on-failure
 ```
 
-CMake 选项：`STRPOOL_SHARD_COUNT`（默认 16）、`STRPOOL_SHARD_PADDING`（默认 ON）、`STRPOOL_CACHELINE_SIZE`（默认 64）、`STRPOOL_BUILD_TESTS`、`STRPOOL_BUILD_BENCHMARKS`、`STRPOOL_BUILD_FUZZ`、`STRPOOL_WARNINGS_AS_ERRORS`、`STRPOOL_INSTALL`、`BUILD_SHARED_LIBS`、`STRPOOL_BENCH_RWLOCK_THREADS`、`STRPOOL_BENCH_RWLOCK_ITERS`、`STRPOOL_BENCH_PADDING_THREADS`。Windows 上 CMake 只构建可移植的 smoke、cchashmap 和 C++ 测试；完整线程/基准/fuzz 套件仅在 POSIX 构建。安装后可用 `PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig" pkg-config --cflags --libs strpool` 验证 pkg-config 文件。
+Fuzz：
 
-分片默认按 `STRPOOL_CACHELINE_SIZE` 对齐/填充；改变分片布局或关闭 `STRPOOL_SHARD_PADDING` 时必须用 `make bench-padding` 做 padded/unpadded 对比。
+```sh
+cmake -S . -B build-fuzz -DSTRPOOL_BUILD_TESTS=ON \
+  -DSTRPOOL_BUILD_FUZZ=ON -DSTRPOOL_FUZZ_RUNS=100000
+cmake --build build-fuzz --target strpool_fuzz_run
+
+cmake -S . -B build-libfuzzer -DCMAKE_C_COMPILER=clang \
+  -DCMAKE_CXX_COMPILER=clang++ -DSTRPOOL_BUILD_TESTS=ON \
+  -DSTRPOOL_BUILD_LIBFUZZER=ON -DSTRPOOL_FUZZ_RUNS=20000
+cmake --build build-libfuzzer --target strpool_fuzz_libfuzzer_run
+```
+
+CMake 选项：`STRPOOL_SHARD_COUNT`（默认 16）、`STRPOOL_SHARD_PADDING`（默认 ON）、`STRPOOL_CACHELINE_SIZE`（默认 64）、`STRPOOL_BUILD_TESTS`、`STRPOOL_BUILD_BENCHMARKS`、`STRPOOL_BUILD_FUZZ`、`STRPOOL_BUILD_LIBFUZZER`、`STRPOOL_FUZZ_RUNS`、`STRPOOL_FUZZ_MAX_LEN`、`STRPOOL_SANITIZERS`、`STRPOOL_WARNINGS_AS_ERRORS`、`STRPOOL_INSTALL`、`BUILD_SHARED_LIBS`、`STRPOOL_BENCH_KEYS`、`STRPOOL_BENCH_ITERS`、`STRPOOL_BENCH_RWLOCK_THREADS`、`STRPOOL_BENCH_RWLOCK_ITERS`、`STRPOOL_BENCH_PADDING_THREADS`。Windows 上 CMake 只构建可移植的 smoke、cchashmap 和 C++ 测试；完整线程/基准/fuzz 套件仅在 POSIX 构建。安装后可用 `PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig" pkg-config --cflags --libs strpool` 验证 pkg-config 文件。
+
+分片默认按 `STRPOOL_CACHELINE_SIZE` 对齐/填充；改变分片布局或关闭 `STRPOOL_SHARD_PADDING` 时必须构建 `strpool_bench_padding` 做 padded/unpadded 对比。
 
 `STRPOOL_SHARD_COUNT` 是编译期宏，必须是 2 的幂：
 
@@ -87,7 +106,7 @@ done
 
 ### 行为验证
 
-改动 `src/strpool.c`、`src/cchashmap.h` 或 `src/rwlock.h` 后至少运行 `make check` 或 CMake + CTest；涉及内存/并发时再运行 `make asan` 与 `make tsan`。涉及 `rwlock.h` 内存序时，用 `cc -O2 -S`（x86_64）和 `clang --target=aarch64-linux-gnu -O2 -S`（ARM64）检查 `lock`/`ldar`/`stlr` 等屏障指令；`make bench-rwlock` 提供门竞争、读者回退和读者等待数据。需要单独复现时，在仓库外写临时程序并链接 `src/strpool.c`：
+改动 `src/strpool.c`、`src/cchashmap.h` 或 `src/rwlock.h` 后至少运行 CMake + CTest；涉及内存/并发时用 `-DSTRPOOL_SANITIZERS=address,undefined` 或 `thread` 配置并运行 CTest。涉及 `rwlock.h` 内存序时，用 `cc -O2 -S`（x86_64）和 `clang --target=aarch64-linux-gnu -O2 -S`（ARM64）检查 `lock`/`ldar`/`stlr` 等屏障指令；`strpool_bench_rwlock_run` 提供门竞争、读者回退和读者等待数据。需要单独复现时，在仓库外写临时程序并链接 `src/strpool.c`：
 
 ```sh
 cc -std=c11 -Wall -Wextra -g -fsanitize=address,undefined \
@@ -100,8 +119,9 @@ cc -std=c11 -Wall -Wextra -g -fsanitize=address,undefined \
 - Linux/macOS 额外运行独立头文件检查、`strhash` int128/fallback 对比、install + pkg-config + 已安装消费者编译运行。
 - Linux 额外覆盖 unpadded 与 `STRPOOL_SHARD_COUNT=32` 两种 CMake 配置，以及 libFuzzer 短跑。
 - Windows 运行 `test_smoke`、`test_cchashmap_alloc`、`test_cpp`；POSIX 运行完整线程测试、benchmark 和 fuzz。
-- `src/rwlock.h` 的 POSIX 分支有两个后端：C11 原子（默认）和 GCC/Clang `__sync_*`（`-std=gnu99`）。`make check` 会分别编译运行 `test_rwlock_c11` 与 `test_rwlock_sync`。
-- 涉及 `src/strhash.h` 时，分别用默认路径和 `-DSTRHASH_NO_INT128` 编译，确认两种实现输出一致。
+- `src/rwlock.h` 的 POSIX 分支有两个后端：C11 原子（默认）和 GCC/Clang `__sync_*`（`-std=gnu99`）。CTest 会分别运行 `strpool.rwlock_c11` 与 `strpool.rwlock_sync`。
+- CI 通过 `strpool_cpp_compile` 目标把 `src/strpool.c` 当作 C++17 编译。
+- 涉及 `src/strhash.h` 时，`strpool.hash_fallback` CTest 会比较默认与 `-DSTRHASH_NO_INT128` 摘要。
 
 ## 修改工作流
 
@@ -109,7 +129,7 @@ cc -std=c11 -Wall -Wextra -g -fsanitize=address,undefined \
 2. 只改必要文件；不要顺手重构其他头文件或测试。
 3. 更新受影响的文档注释；公共 API 或构建方式变化同步更新 `README.md`。
 4. 按 `CONTRIBUTING.md` 的 Conventional Commits 规范提交，scope 取 `strpool`、`strhash`、`cchashmap`、`rwlock`、`tests`、`build`、`docs` 或 `repo`。
-5. 运行与改动匹配的验证：CMake + CTest 或 `make check` 是底线；内存/并发改动加 `make asan`/`make tsan`；输入边界改动加 `make fuzz`；热路径或分片布局改动加 `make bench-matrix`/`make bench-padding`。
+5. 运行与改动匹配的验证：CMake + CTest 是底线；内存/并发改动使用 `STRPOOL_SANITIZERS` 构建并运行 CTest；输入边界改动构建 `strpool_fuzz_run`；热路径或分片布局改动构建 `strpool_bench_matrix`/`strpool_bench_padding`。
 6. 在最终答复中说明改了什么、如何验证、是否影响 ABI。
 
 ## 不要做
@@ -119,7 +139,7 @@ cc -std=c11 -Wall -Wextra -g -fsanitize=address,undefined \
 - 不要重命名公开符号、修改 include guard 或移除 `extern "C"`。
 - 不要在实现中直接调用 `malloc`/`free` 绕过 `strpool_allocator_t` 或 `CCHASHMAP_*` 分配路径。
 - 不要移除 POSIX `rwlock_t` 的 writer gate，或把两个原子字合并回单字。
-- 不要在没有 `make bench-padding` 数据的情况下关闭分片 padding 或移除对齐分配。
+- 不要在没有 `strpool_bench_padding` 数据的情况下关闭分片 padding 或移除对齐分配。
 - 不要把 `strhash` 改成密码学哈希，或声称它适合安全用途。
 - 不要提交 `build/`、`build-asan/`、`build-tsan/`、`build-cmake/`、`install/`、`*.o`、`*.dSYM/`、编辑器目录或临时测试程序。
 - 不要在生产构建定义 `STRPOOL_TEST` 或 `RWLOCK_STATS`；它们只用于测试/基准。
