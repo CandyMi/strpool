@@ -121,6 +121,9 @@ typedef struct cchashmap_node {
 
 /* ── comparison dispatch ──────────────────────────────────────────────── */
 
+/* The map compares node->hash before invoking the equality callback, so
+** equal_fn only runs on genuine hash matches. */
+
 #ifdef CCHASHMAP_HASH
   #define CCHASHMAP_HASH_CALL(n, seed)    CCHASHMAP_HASH((n), (seed))
   #define CCHASHMAP_EQUAL_CALL(a,b)       CCHASHMAP_EQUAL((a),(b))

@@ -31,7 +31,10 @@ static uint64_t hash_fn(const cchashmap_node_t *node, size_t seed) {
     return (uint64_t)(unsigned)CCHASHMAP_CONTAINER(node, item_t, node)->key;
 }
 
+static size_t g_equal_calls;
+
 static bool equal_fn(const cchashmap_node_t *a, const cchashmap_node_t *b) {
+    g_equal_calls++;
     return CCHASHMAP_CONTAINER(a, item_t, node)->key ==
            CCHASHMAP_CONTAINER(b, item_t, node)->key;
 }
@@ -212,6 +215,36 @@ static void test_null_arguments(void) {
     cchashmap_del(NULL, &item.node);
 }
 
+static void test_hash_filter_skips_equal(void) {
+    cchashmap_t map;
+    item_t first = { .key = 0 };
+    item_t second;
+    item_t probe;
+
+    cchashmap_init(&map, hash_fn, equal_fn);
+    g_equal_calls = 0;
+    CHECK(cchashmap_set(&map, &first.node, NULL));
+
+    /* Same bucket as first (low bits collide), different hash. */
+    size_t cap = map.cap;
+    second.key = (int)cap;
+    CHECK(cchashmap_set(&map, &second.node, NULL));
+    CHECK(map.cap == cap);
+    CHECK(g_equal_calls == 0);
+
+    /* Probe shares the bucket but matches neither stored hash. */
+    probe.key = (int)(cap * 2);
+    CHECK(cchashmap_get(&map, &probe.node) == NULL);
+    CHECK(g_equal_calls == 0);
+
+    /* A real hash match reaches equal_fn exactly once. */
+    probe.key = second.key;
+    CHECK(cchashmap_get(&map, &probe.node) == &second.node);
+    CHECK(g_equal_calls == 1);
+
+    cchashmap_destroy(&map);
+}
+
 int main(void) {
     test_default_behavior();
     test_custom_allocator();
@@ -219,6 +252,7 @@ int main(void) {
     test_initial_alloc_failure();
     test_resize_failure_keeps_map_usable();
     test_null_arguments();
+    test_hash_filter_skips_equal();
     puts("test_cchashmap_alloc: all tests passed");
     return 0;
 }
