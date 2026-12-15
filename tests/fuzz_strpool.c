@@ -89,8 +89,17 @@ static const strpool_allocator_t fail_allocator = {
     fail_free
 };
 
+static int pick_shards(const uint8_t *data, size_t size) {
+    static const int options[] = { 0, 1, 2, 4, 8, 16 };
+
+    if (!size)
+        return 0;
+    return options[data[0] % (sizeof(options) / sizeof(options[0]))];
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-    strpool_t *pool = strpool_create();
+    int shards = pick_shards(data, size);
+    strpool_t *pool = strpool_create(shards);
     if (pool) {
         run_tokens(pool, data, size);
         strpool_destroy(pool);
@@ -100,7 +109,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         g_fail.calls = 0;
         g_fail.fail_from = 1 + ((size ? data[i % size] : i) % 32);
 
-        pool = strpool_create_with_allocator(&fail_allocator);
+        pool = strpool_create_with_allocator(&fail_allocator, shards);
         if (pool) {
             run_tokens(pool, data, size);
             strpool_destroy(pool);

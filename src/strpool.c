@@ -5,8 +5,8 @@
  * @brief Implementation of the thread-safe string pool.
  *
  * Layout:
- *   - A fixed number of shards, each with its own rwlock, chained hash map
- *     and append-only arena.
+ *   - A fixed number of shards chosen at pool creation, each with its own
+ *     rwlock, chained hash map and append-only arena.
  *   - Hash nodes and their string bytes live in the arena.  A node is never
  *     moved after insertion, so every pointer returned by strpool_intern()
  *     stays valid until strpool_destroy().
@@ -14,8 +14,9 @@
  *     between adjacent shard locks. Define STRPOOL_SHARD_PADDING=0 to build
  *     the unpadded variant for A/B measurements.
  *
- * STRPOOL_SHARD_COUNT may be overridden at build time (must be a power of
- * two), for example:
+ * STRPOOL_SHARD_COUNT sets the default shard count used when the caller
+ * passes shards <= 0 to strpool_create() / strpool_create_with_allocator().
+ * It may be overridden at build time (must be a power of two), for example:
  *
  *     cc -DSTRPOOL_SHARD_COUNT=32 ...
  */
@@ -227,26 +228,37 @@ static void *strpool_shard_alloc(strpool_t *pool, strpool_shard_t *shard,
 
 /* ── create / destroy ──────────────────────────────────────────────────── */
 
-strpool_t *strpool_create(void) {
+strpool_t *strpool_create(int shards) {
     strpool_allocator_t alloc;
 
     alloc.alloc = strpool_default_alloc;
     alloc.realloc = strpool_default_realloc;
     alloc.free = strpool_default_free;
-    return strpool_create_with_allocator(&alloc);
+    return strpool_create_with_allocator(&alloc, shards);
 }
 
-strpool_t *strpool_create_with_allocator(const strpool_allocator_t *allocator) {
+strpool_t *strpool_create_with_allocator(const strpool_allocator_t *allocator,
+                                          int shards) {
     if (!allocator || !allocator->alloc || !allocator->realloc ||
         !allocator->free)
         return NULL;
+
+    size_t shard_count;
+    if (shards <= 0) {
+        shard_count = (size_t)STRPOOL_SHARD_COUNT;
+    } else {
+        unsigned int requested = (unsigned int)shards;
+        if ((requested & (requested - 1u)) != 0)
+            return NULL;
+        shard_count = (size_t)requested;
+    }
 
     strpool_t *pool = (strpool_t *)allocator->alloc(sizeof(*pool));
     if (!pool)
         return NULL;
 
     pool->alloc = *allocator;
-    pool->shard_count = (size_t)STRPOOL_SHARD_COUNT;
+    pool->shard_count = shard_count;
     pool->shard_mask = pool->shard_count - 1;
     pool->seed = (uint64_t)(uintptr_t)pool ^ UINT64_C(0x9E3779B97F4A7C15);
 

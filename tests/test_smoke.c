@@ -11,7 +11,7 @@
 #include <string.h>
 
 int main(void) {
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(4);
     if (!pool)
         return 1;
 
@@ -26,6 +26,19 @@ int main(void) {
     ok = ok && strpool_intern(pool, "ignored", 0) == empty;
 
     strpool_destroy(pool);
+
+    /* Runtime shard count validation. */
+    pool = strpool_create(0);
+    if (!pool)
+        return 1;
+    ok = ok && strpool_intern(pool, "default", 7) != NULL;
+    strpool_destroy(pool);
+
+    strpool_t *bad = strpool_create(3);
+    if (bad) {
+        ok = 0;
+        strpool_destroy(bad);
+    }
 
     if (!ok)
         return 1;

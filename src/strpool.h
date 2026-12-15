@@ -11,8 +11,9 @@
  *   - Interned strings remain valid for the lifetime of the pool;
  *     the caller never owns or frees the returned pointers.
  *
- * Build note: compile strpool.c with the library.  The shard count is a
- * compile-time choice, STRPOOL_SHARD_COUNT (default 16, power of two).
+ * Build note: compile strpool.c with the library.  The shard count is
+ * chosen when a pool is created; passing shards <= 0 uses the compile-time
+ * default STRPOOL_SHARD_COUNT (default 16, power of two).
  *
  * @note All functions taking the same @c strpool_t* may be called
  *       concurrently from multiple threads. Distinct @c strpool_t*
@@ -81,14 +82,19 @@ typedef struct {
  * Equivalent to strpool_create_with_allocator() with the C library
  * allocator (malloc/realloc/free).
  *
- * @return A non-NULL handle on success; NULL on allocation failure.
+ * @param[in] shards Number of shards; must be a power of two when positive.
+ *                   Pass 0 (or a negative value) to use the compile-time
+ *                   default STRPOOL_SHARD_COUNT.
+ *
+ * @return A non-NULL handle on success; NULL if @p shards is not a power
+ *         of two or allocation fails.
  *
  * @note May be called from any thread. The returned handle may be shared
  *       across threads.
  * @note Must be paired with strpool_destroy(). A pool that is never
  *       destroyed leaks until process exit.
  */
-STRPOOL_API strpool_t *strpool_create(void);
+STRPOOL_API strpool_t *strpool_create(int shards);
 
 /**
  * @brief Create a string pool using a caller-supplied allocator.
@@ -96,17 +102,21 @@ STRPOOL_API strpool_t *strpool_create(void);
  * @param[in] allocator Pointer to an allocator struct whose three function
  *                      pointers are all non-NULL. The struct is copied; the
  *                      caller may free it after this call returns.
+ * @param[in] shards    Number of shards; must be a power of two when
+ *                      positive. Pass 0 (or a negative value) to use the
+ *                      compile-time default STRPOOL_SHARD_COUNT.
  *
  * @return A non-NULL handle on success.
  * @retval NULL @p allocator is NULL, any of its function pointers is NULL,
- *              or the initial allocation fails.
+ *              @p shards is positive but not a power of two, or an initial
+ *              allocation fails.
  *
  * @note The allocator hooks are used for the entire lifetime of the pool,
  *       including inside strpool_destroy(). The caller must keep the
  *       underlying allocation functions valid until the pool is destroyed.
  */
 STRPOOL_API strpool_t *strpool_create_with_allocator(
-    const strpool_allocator_t *allocator);
+    const strpool_allocator_t *allocator, int shards);
 
 /**
  * @brief Destroy a string pool and release all memory it owns.

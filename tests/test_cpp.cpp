@@ -44,7 +44,7 @@ void map_free(void *ptr, void *ctx) {
 } // namespace
 
 int main() {
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(0);
     if (!pool)
         return 1;
 
@@ -56,6 +56,16 @@ int main() {
     if (strpool_intern(pool, "cpp", 3) != a)
         return 1;
     strpool_destroy(pool);
+
+    pool = strpool_create(8);
+    if (!pool)
+        return 1;
+    if (strpool_intern(pool, "cpp-shards", 10) == nullptr)
+        return 1;
+    strpool_destroy(pool);
+
+    if (strpool_create(3) != nullptr)
+        return 1;
 
     cchashmap_t map;
     cchashmap_init_with_allocator(&map, hash_fn, equal_fn, map_alloc,

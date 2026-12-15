@@ -124,7 +124,7 @@ static const strpool_allocator_t allocator_b = { alloc_b, realloc_b, free_b };
 /* ── basic behavior ───────────────────────────────────────────────────── */
 
 static void test_basic(void) {
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(0);
     CHECK(pool != NULL);
 
     char input[] = "hello";
@@ -145,7 +145,7 @@ static void test_basic(void) {
 }
 
 static void test_empty_and_embedded_nul(void) {
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(0);
     CHECK(pool != NULL);
 
     const char *empty1 = strpool_intern(pool, "", 0);
@@ -181,7 +181,7 @@ static void test_empty_and_embedded_nul(void) {
 }
 
 static void test_case_and_prefix(void) {
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(0);
     CHECK(pool != NULL);
 
     const char *lower = strpool_intern(pool, "abc", 3);
@@ -202,7 +202,7 @@ static void test_invalid_arguments(void) {
     CHECK(strpool_lookup(NULL, "x", 1) == NULL);
     CHECK(strpool_intern(NULL, "x", 1) == NULL);
 
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(0);
     CHECK(pool != NULL);
     CHECK(strpool_lookup(pool, NULL, 0) == NULL);
     CHECK(strpool_lookup(pool, NULL, 1) == NULL);
@@ -217,22 +217,22 @@ static void test_invalid_arguments(void) {
     strpool_destroy(NULL); /* no-op */
 
     strpool_allocator_t bad;
-    CHECK(strpool_create_with_allocator(NULL) == NULL);
+    CHECK(strpool_create_with_allocator(NULL, 0) == NULL);
 
     bad.alloc = NULL;
     bad.realloc = realloc_a;
     bad.free = free_a;
-    CHECK(strpool_create_with_allocator(&bad) == NULL);
+    CHECK(strpool_create_with_allocator(&bad, 0) == NULL);
 
     bad.alloc = alloc_a;
     bad.realloc = NULL;
     bad.free = free_a;
-    CHECK(strpool_create_with_allocator(&bad) == NULL);
+    CHECK(strpool_create_with_allocator(&bad, 0) == NULL);
 
     bad.alloc = alloc_a;
     bad.realloc = realloc_a;
     bad.free = NULL;
-    CHECK(strpool_create_with_allocator(&bad) == NULL);
+    CHECK(strpool_create_with_allocator(&bad, 0) == NULL);
 }
 
 static void test_long_string(void) {
@@ -244,7 +244,7 @@ static void test_long_string(void) {
         big[i] = (char)(i * 131u + 17u); /* deliberately contains NUL */
     big[0] = 'B';
 
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(0);
     CHECK(pool != NULL);
 
     const char *p = strpool_intern(pool, big, big_len);
@@ -260,7 +260,7 @@ static void test_long_string(void) {
 
 static void test_many_keys_and_stability(void) {
     enum { N = 20000 };
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(0);
     CHECK(pool != NULL);
 
     const char **ptrs = malloc((size_t)N * sizeof(*ptrs));
@@ -299,7 +299,7 @@ static void test_many_keys_and_stability(void) {
 #ifdef STRPOOL_TEST
 static void test_shard_distribution_and_depth(void) {
     enum { N = 50000 };
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(0);
     CHECK(pool != NULL);
 
     for (int i = 0; i < N; i++) {
@@ -360,8 +360,8 @@ static void test_shard_distribution_and_depth(void) {
 #endif
 
 static void test_different_pools(void) {
-    strpool_t *a = strpool_create();
-    strpool_t *b = strpool_create();
+    strpool_t *a = strpool_create(0);
+    strpool_t *b = strpool_create(0);
     CHECK(a != NULL && b != NULL);
 
     const char *pa = strpool_intern(a, "shared", 6);
@@ -377,12 +377,63 @@ static void test_different_pools(void) {
     strpool_destroy(b);
 }
 
+static void test_runtime_shards(void) {
+    const int counts[] = { 1, 2, 4, 32 };
+
+    for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+        strpool_t *pool = strpool_create(counts[i]);
+        CHECK(pool != NULL);
+#ifdef STRPOOL_TEST
+        CHECK(strpool_test_shard_count(pool) == (size_t)counts[i]);
+#endif
+        const char *p = strpool_intern(pool, "runtime-shard", 13);
+        CHECK(p != NULL);
+        CHECK(strcmp(p, "runtime-shard") == 0);
+        CHECK(strpool_lookup(pool, "runtime-shard", 13) == p);
+        strpool_destroy(pool);
+    }
+
+    /* 0 and negative values request the compile-time default. */
+    strpool_t *pool = strpool_create(0);
+    CHECK(pool != NULL);
+#ifdef STRPOOL_TEST
+    CHECK(strpool_test_shard_count(pool) == (size_t)STRPOOL_SHARD_COUNT);
+#endif
+    strpool_destroy(pool);
+
+    pool = strpool_create(-1);
+    CHECK(pool != NULL);
+#ifdef STRPOOL_TEST
+    CHECK(strpool_test_shard_count(pool) == (size_t)STRPOOL_SHARD_COUNT);
+#endif
+    strpool_destroy(pool);
+
+    /* Positive counts must be powers of two. */
+    CHECK(strpool_create(3) == NULL);
+    CHECK(strpool_create(6) == NULL);
+    CHECK(strpool_create(1000) == NULL);
+
+    /* Custom allocator path honors shards and rejects bad counts. */
+    alloc_stats_reset(&g_alloc_a);
+    pool = strpool_create_with_allocator(&allocator_a, 4);
+    CHECK(pool != NULL);
+#ifdef STRPOOL_TEST
+    CHECK(strpool_test_shard_count(pool) == 4);
+#endif
+    CHECK(strpool_intern(pool, "alloc-shards", 12) != NULL);
+    strpool_destroy(pool);
+    CHECK(g_alloc_a.live == 0);
+    CHECK(g_alloc_a.allocs == g_alloc_a.frees);
+
+    CHECK(strpool_create_with_allocator(&allocator_a, 3) == NULL);
+}
+
 /* ── allocator accounting and failure injection ────────────────────────── */
 
 static void test_allocator_accounting(void) {
     alloc_stats_reset(&g_alloc_a);
 
-    strpool_t *pool = strpool_create_with_allocator(&allocator_a);
+    strpool_t *pool = strpool_create_with_allocator(&allocator_a, 0);
     CHECK(pool != NULL);
     CHECK(g_alloc_a.live > 0);
 
@@ -409,8 +460,8 @@ static void test_two_allocators(void) {
     alloc_stats_reset(&g_alloc_a);
     alloc_stats_reset(&g_alloc_b);
 
-    strpool_t *a = strpool_create_with_allocator(&allocator_a);
-    strpool_t *b = strpool_create_with_allocator(&allocator_b);
+    strpool_t *a = strpool_create_with_allocator(&allocator_a, 0);
+    strpool_t *b = strpool_create_with_allocator(&allocator_b, 0);
     CHECK(a != NULL && b != NULL);
 
     const char *pa = strpool_intern(a, "iso", 3);
@@ -447,7 +498,7 @@ static void test_failures(void) {
         alloc_stats_reset(&g_alloc_a);
         g_alloc_a.fail_at = fail;
 
-        strpool_t *pool = strpool_create_with_allocator(&allocator_a);
+        strpool_t *pool = strpool_create_with_allocator(&allocator_a, 0);
         if (pool) {
             for (int i = 0; i < N; i++) {
                 size_t len = strlen(keys[i]);
@@ -469,7 +520,7 @@ static void test_failures(void) {
         g_alloc_a.fail_at = fail;
         g_alloc_a.fail_all = 1;
 
-        strpool_t *pool = strpool_create_with_allocator(&allocator_a);
+        strpool_t *pool = strpool_create_with_allocator(&allocator_a, 0);
         if (pool) {
             for (int i = 0; i < N; i++) {
                 size_t len = strlen(keys[i]);
@@ -538,7 +589,7 @@ static void test_concurrent(void) {
         CHECK(n > 0 && (size_t)n < sizeof(keys[i]));
     }
 
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(0);
     CHECK(pool != NULL);
 
     pthread_t threads[CONC_THREADS];
@@ -592,6 +643,7 @@ int main(void) {
     RUN(test_shard_distribution_and_depth);
 #endif
     RUN(test_different_pools);
+    RUN(test_runtime_shards);
     RUN(test_allocator_accounting);
     RUN(test_two_allocators);
     RUN(test_failures);

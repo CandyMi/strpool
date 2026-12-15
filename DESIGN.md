@@ -39,14 +39,15 @@ implementation file in the library.
 strpool_t
   |-- allocator
   |-- seed
-  `-- shards[STRPOOL_SHARD_COUNT]
+  `-- shards[shard_count]
         |-- rwlock_t          protects map + chunks
         |-- cchashmap_t       intrusive chained hash map
         `-- strpool_chunk_t*  append-only arena
 ```
 
-- The shard count is fixed when the pool is created. It is a compile-time
-  power of two (`STRPOOL_SHARD_COUNT`, default 16).
+- The shard count is fixed when the pool is created. The caller supplies a
+  runtime power of two, or `shards <= 0` to use the compile-time default
+  `STRPOOL_SHARD_COUNT` (default 16).
 - A string's hash selects the shard with the **high** 32 bits,
   `(hash >> 32) & shard_mask`. `cchashmap` uses the **low** bits for its
   bucket index, so the two levels do not correlate.
@@ -63,8 +64,9 @@ strpool_t
   never moved or freed before `strpool_destroy()`, which is what keeps
   returned pointers stable.
 - The hash seed is derived from the pool address, so two pools do not share
-  the same hash sequence. The map stores the hash in each node, and equality
-  is an exact, case-sensitive length + `memcmp` check.
+  the same hash sequence. The map stores the hash in each node and compares
+  `node->hash` before invoking the equality callback; equality is an exact,
+  case-sensitive length + `memcmp` check.
 - Bucket arrays and arena chunks both use the pool allocator. On allocation
   failure the API returns `NULL`; a failed insertion may leave an unreachable
   entry in the arena until the pool is destroyed, but the pool stays valid.
@@ -295,7 +297,8 @@ immutability or pointer lifetime.
 
 ## Known limits
 
-- The shard count is compile-time constant, not adaptive.
+- The shard count is fixed at creation (runtime power of two) and is not
+  adaptive.
 - A single hot shard can still become a bottleneck; there is no per-key
   handoff or resizing of the shard array.
 - The lock is a spin lock. Very long critical sections or heavily

@@ -309,7 +309,7 @@ int main(int argc, char **argv) {
     key_t *hit_keys = make_keys(key_count, "hit", 0);
     key_t *miss_keys = make_keys(key_count, "miss", 0);
 
-    strpool_t *pool = strpool_create();
+    strpool_t *pool = strpool_create(0);
     if (!pool)
         die("strpool_create");
     for (size_t i = 0; i < key_count; i++) {
@@ -323,13 +323,13 @@ int main(int argc, char **argv) {
     bench_concurrent_lookup(pool, hit_keys, key_count, threads, per_thread);
     strpool_destroy(pool);
 
-    strpool_t *insert_pool = strpool_create();
+    strpool_t *insert_pool = strpool_create(0);
     if (!insert_pool)
         die("strpool_create");
     bench_insert_unique(insert_pool, hit_keys, key_count);
     strpool_destroy(insert_pool);
 
-    strpool_t *concurrent_pool = strpool_create();
+    strpool_t *concurrent_pool = strpool_create(0);
     if (!concurrent_pool)
         die("strpool_create");
     bench_concurrent_intern(concurrent_pool, hit_keys, key_count, threads);

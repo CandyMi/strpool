@@ -12,7 +12,7 @@ option(STRPOOL_SHARD_PADDING "Pad shard strides to cache lines" ON)
 option(STRPOOL_BUILD_LIBFUZZER "Build libFuzzer target (Clang only)" OFF)
 
 set(STRPOOL_SHARD_COUNT "16" CACHE STRING
-    "Number of string pool shards (power of two)")
+    "Default number of string pool shards (power of two)")
 set(STRPOOL_CACHELINE_SIZE "64" CACHE STRING
     "Cache line size used for shard padding")
 set(STRPOOL_SANITIZERS "" CACHE STRING

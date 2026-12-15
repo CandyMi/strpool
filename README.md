@@ -28,7 +28,7 @@ The public header is `src/strpool.h`; `src/strpool.c` implements it. See
 ```c
 #include <strpool.h>
 
-strpool_t *pool = strpool_create();
+strpool_t *pool = strpool_create(16); /* 16 shards; 0 uses the build default */
 if (!pool)
     return -1;
 
@@ -43,11 +43,15 @@ strpool_destroy(pool);
 
 | Function | Purpose |
 | --- | --- |
-| `strpool_create()` | Create a pool with the default allocator. |
-| `strpool_create_with_allocator()` | Create a pool with caller-supplied hooks. |
+| `strpool_create(int shards)` | Create a pool with the default allocator and the requested shard count. |
+| `strpool_create_with_allocator(const strpool_allocator_t *allocator, int shards)` | Create a pool with caller-supplied hooks and the requested shard count. |
 | `strpool_intern()` | Return the unique copy of a byte sequence, inserting it if needed. |
 | `strpool_lookup()` | Return an existing copy, or `NULL` without inserting. |
 | `strpool_destroy()` | Release the pool and invalidate all interned pointers. |
+
+`shards` selects the number of shards at runtime. When it is positive it must
+be a power of two; otherwise creation returns `NULL`. Passing `0` (or a
+negative value) uses the compile-time default `STRPOOL_SHARD_COUNT`.
 
 Inputs are length-based: `len` bytes are read and compared, no terminating
 `'\0'` is required, and `s` must not be NULL (it may point to an empty buffer
@@ -62,7 +66,7 @@ Custom allocator:
 
 ```c
 strpool_allocator_t alloc = { my_alloc, my_realloc, my_free };
-strpool_t *pool = strpool_create_with_allocator(&alloc);
+strpool_t *pool = strpool_create_with_allocator(&alloc, 16);
 ```
 
 All three hooks must be non-NULL. They must stay valid for the lifetime of the
@@ -110,7 +114,7 @@ Benchmark tuning variables (`STRPOOL_BENCH_KEYS`, `STRPOOL_BENCH_ITERS`,
 
 | Macro | Default | Meaning |
 | --- | --- | --- |
-| `STRPOOL_SHARD_COUNT` | `16` | Number of shards; compile-time power of two |
+| `STRPOOL_SHARD_COUNT` | `16` | Default shard count when `shards <= 0`; compile-time power of two |
 | `STRPOOL_SHARD_PADDING` | `1` | Pad shard strides to cache lines |
 | `STRPOOL_CACHELINE_SIZE` | `64` | Cache line size used for padding |
 | `STRPOOL_STATIC` | undefined | Define when linking the Windows static library |
